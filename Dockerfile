@@ -18,4 +18,4 @@ COPY . .
 #   RUN выполняется при сборке образа — БД ещё не запущена.
 #   CMD выполняется при старте контейнера — БД уже готова (depends_on healthcheck).
 #   sh -c позволяет объединить две команды: сначала миграции, потом сервер.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn src.main:app --host 0.0.0.0 --port 8080"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
