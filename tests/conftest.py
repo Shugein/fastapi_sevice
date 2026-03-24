@@ -1,23 +1,3 @@
-"""
-conftest.py — общие фикстуры для всех тестов.
-
-Что такое фикстура?
-    Фикстура (fixture) — переиспользуемый «строительный блок» теста.
-    pytest автоматически передаёт их в тесты по имени параметра.
-    Например, если тест принимает параметр `client` — pytest найдёт
-    фикстуру с таким именем и вызовет её.
-
-Почему отдельная тестовая БД?
-    Тесты не должны трогать боевые данные. Мы заменяем PostgreSQL
-    на SQLite в памяти (in-memory): она быстрая, не требует сервера,
-    и автоматически исчезает после теста.
-
-Почему мокируем Redis?
-    Redis тоже внешний сервис. Но наш код уже умеет работать без него
-    (cache_get / cache_set просто ничего не делают, если redis_client is None).
-    Поэтому достаточно не инициализировать Redis при запуске приложения.
-"""
-
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -27,22 +7,17 @@ from unittest.mock import patch
 from src.database import Base, get_db
 from src.main import app
 
-# Импортируем модели, чтобы они зарегистрировались в Base.metadata
-# (SQLAlchemy узнаёт о таблицах только после импорта моделей)
+# Импорт моделей необходим, чтобы они зарегистрировались в Base.metadata
 from src.auth.models import User  # noqa: F401
 from src.links.models import Link  # noqa: F401
 
 
-# ── Инфраструктура: БД ────────────────────────────────────────────────────────
-
 @pytest_asyncio.fixture
 async def async_engine():
     """
-    Создаёт чистую in-memory SQLite БД перед каждым тестом.
-
-    StaticPool — пул с единственным постоянным соединением.
-    Это критично для SQLite in-memory: без StaticPool каждое новое соединение
-    создаёт НОВУЮ пустую БД, и данные теряются между запросами.
+    In-memory SQLite с StaticPool.
+    StaticPool обязателен: без него каждое соединение создаёт новую БД,
+    и данные теряются между запросами внутри одного теста.
     """
     engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
@@ -51,27 +26,18 @@ async def async_engine():
     )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-
     yield engine
-
     await engine.dispose()
 
-
-# ── Инфраструктура: HTTP-клиент ───────────────────────────────────────────────
 
 @pytest_asyncio.fixture
 async def client(async_engine):
     """
-    Асинхронный HTTP-клиент для тестирования API.
+    HTTP-клиент для тестирования API через ASGI transport (без реального сервера).
 
-    Как это работает:
-    1. Создаём тестовую сессию SQLite.
-    2. Переопределяем зависимость get_db через dependency_overrides —
-       FastAPI вместо реального PostgreSQL будет использовать нашу SQLite.
-    3. Патчим init_redis / close_redis, чтобы приложение не пыталось
-       подключиться к Redis при старте.
-    4. follow_redirects=False — важно для тестов редиректа:
-       хотим видеть 302 и заголовок Location, а не конечный ответ.
+    - get_db переопределяется через dependency_overrides → тестовая SQLite-сессия.
+    - init_redis / close_redis подменяются no-op, чтобы не требовался Redis.
+    - follow_redirects=False: тесты редиректа проверяют сам 302, а не конечный ответ.
     """
     TestSession = async_sessionmaker(async_engine, expire_on_commit=False)
 
@@ -95,11 +61,8 @@ async def client(async_engine):
     app.dependency_overrides.clear()
 
 
-# ── Вспомогательные фикстуры ──────────────────────────────────────────────────
-
 @pytest_asyncio.fixture
 async def registered_user(client: AsyncClient) -> dict:
-    """Регистрирует тестового пользователя и возвращает его данные."""
     resp = await client.post("/register", json={
         "username": "testuser",
         "email": "test@example.com",
@@ -111,7 +74,6 @@ async def registered_user(client: AsyncClient) -> dict:
 
 @pytest_asyncio.fixture
 async def auth_headers(client: AsyncClient, registered_user: dict) -> dict:
-    """Логинится как testuser и возвращает заголовки Authorization."""
     resp = await client.post("/login", data={
         "username": "testuser",
         "password": "secret123",
@@ -123,7 +85,6 @@ async def auth_headers(client: AsyncClient, registered_user: dict) -> dict:
 
 @pytest_asyncio.fixture
 async def test_link(client: AsyncClient, auth_headers: dict) -> dict:
-    """Создаёт тестовую ссылку от имени авторизованного пользователя."""
     resp = await client.post("/links/shorten", json={
         "original_url": "https://example.com",
     }, headers=auth_headers)
