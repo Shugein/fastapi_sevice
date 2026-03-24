@@ -1,0 +1,12 @@
+[run]
+source = src
+# SQLAlchemy async использует greenlet для адаптации sync-операций к asyncio.
+# Без concurrency = greenlet coverage теряет трассировку после каждого
+# await db.execute(...) — потому что управление переходит в greenlet и не возвращается.
+concurrency = greenlet
+
+[report]
+omit =
+    tests/*
+    alembic/*
+    scripts/*
